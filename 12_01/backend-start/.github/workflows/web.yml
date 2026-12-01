@@ -1,0 +1,35 @@
+# 11_04(선택): frontend/가 바뀌어 main에 push되면 화면을 빌드해 S3에 올리고, CloudFront에 남은 옛 index.html을 지운다.
+# 필요한 값 (저장소 Settings → Secrets and variables → Actions)
+#   Secrets  : AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY  (내 IAM 사용자의 액세스 키 — 수업이 끝나면 지운다)
+#   Variables: S3_BUCKET (버킷 이름), CLOUDFRONT_ID (배포 ID, E로 시작)
+# API 주소는 저장소의 frontend/.env.production(VITE_API_URL)에서 읽는다.
+name: web
+
+on:
+  push:
+    branches: [main]
+    paths: ['frontend/**', '.github/workflows/web.yml'] # 화면이 바뀔 때만
+
+permissions:
+  contents: read # 기본은 읽기만
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: ap-northeast-2
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci && npm run build # 내 PC에서 치던 것을 기계가
+        working-directory: frontend
+      # dist 안의 파일을 버킷 맨 위에 맞춘다(--delete: 버킷에만 남은 옛 파일은 지운다). 러너에 aws 명령이 깔려 있다
+      - run: aws s3 sync frontend/dist "s3://${{ vars.S3_BUCKET }}" --delete
+      # assets/는 빌드마다 이름이 바뀐다 → 복사본을 지울 것은 index.html 하나
+      - run: aws cloudfront create-invalidation --distribution-id "${{ vars.CLOUDFRONT_ID }}" --paths "/index.html"
